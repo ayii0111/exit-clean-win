@@ -1,0 +1,7 @@
+{
+  "name": "exit-clean-win",
+  "version": "1.0.0",
+  "description": "Windows: /exit-clean leaves the current Claude Code session and permanently deletes its history file.",
+  "author": { "name": "ayii" },
+  "types": "./types/index.d.ts"
+}

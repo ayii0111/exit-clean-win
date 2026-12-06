@@ -1,0 +1,15 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "exit-clean-win",
+  "description": "Windows 版 /exit-clean：退出並刪除當前 session",
+  "owner": { "name": "ayii" },
+  "plugins": [
+    {
+      "name": "exit-clean-win",
+      "description": "/exit-clean：退出當前 session 並永久刪除其紀錄檔（Windows 版）",
+      "author": { "name": "ayii" },
+      "category": "productivity",
+      "source": "./"
+    }
+  ]
+}
