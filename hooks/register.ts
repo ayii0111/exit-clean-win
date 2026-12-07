@@ -3,7 +3,8 @@
 exit-clean 的 Windows 版：離開目前的 Claude Code session，並永久刪除這個 session 的對話紀錄檔
 （%USERPROFILE%\.claude\projects\...\<session id>.jsonl）。
 為了避免誤刪，預設會先「武裝」並要求確認；確認後呼叫 hooks\delete-and-exit.ps1 找出 CC 主程序，
-用 WMI 開一個不屬於 CC 的背景程序等 CC 結束後刪檔，再以 taskkill 結束 CC。每次刪除都會記錄在 ~\.claude\exit-clean.log。
+用 WMI 開一個不屬於 CC 的背景程序等 CC 結束後刪檔，再執行 /exit 讓 CC 正常結束（終端機模式由 CC 自己恢復）。
+每次刪除都會記錄在 ~\.claude\exit-clean.log。
 
 ## 指令用法:
 - 指令抽象格式: /exit-clean [y]
@@ -17,10 +18,12 @@ exit-clean 的 Windows 版：離開目前的 Claude Code session，並永久刪�
 - 只刪除 CC 告知的 transcript_path，而且檔名必須等於當前 session id；不符就取消（避免 /clear 或 resume 後用到舊路徑而誤刪）
 - 武裝狀態在 SessionStart 時清空，resume 後的第一句 y 不會觸發刪除
 - 確認或取消時用 classic.UserPromptSubmit 的 preventContinuation 攔截，這則輸入不會送給模型
-- 無法結束 CC 時會一併結束背景刪檔程序，避免 CC 之後正常結束時仍把檔案刪掉
+- /exit 沒讓 CC 在寬限時間（15 秒）內結束時，背景程序改用 taskkill 強制結束；連強制結束都失敗就不刪檔，
+  避免 CC 之後正常結束時仍把檔案刪掉
 
 ## 與 macOS 版的差異:
-- Windows 的 console 程式沒有 SIGTERM，CC 以 taskkill /T /F 強制結束（連同它開的 MCP server 等子程序）
+- Windows 的 console 程式沒有 SIGTERM，所以由 mod 執行 /exit 讓 CC 正常結束；
+  只有 /exit 被拒絕或逾時才用 taskkill /T /F（強制結束會讓終端機殘留滑鼠追蹤等模式）
 */
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
@@ -73,7 +76,21 @@ async function deleteAndExit($: EngineInterface) {
     '無法結束 CC，已取消',
   ], { timeoutMs: 60_000 })
 
-  return exitCode === 0 ? '已離開並刪除 session' : stdout.trim() || '刪除失敗，已取消'
+  if (exitCode !== 0) return stdout.trim() || '刪除失敗，已取消'
+
+  // 背景刪檔程序已在等 CC 結束。用 /exit 讓 CC 正常離開：它會自己關掉滑鼠追蹤、
+  // 鍵盤回報等終端機模式；taskkill 強制結束會讓這些模式殘留，滑鼠一動 PowerShell
+  // 就被灌進一串控制碼。$.command.run 在回合等待的 hook 裡會被拒絕，所以用計時器
+  // 延到 hook 之外執行。/exit 被拒絕時才退回 taskkill；連 /exit 都沒送出時，背景
+  // 程序過了寬限時間也會自己 taskkill。
+  const ccPid = /cc_pid=(\d+)/.exec(stdout)?.[1]
+  $.clock.after(200, () => {
+    $.command.run({ command: 'exit' }).catch(async () => {
+      if (ccPid) await $.process.run(['taskkill.exe', '/PID', ccPid, '/T', '/F'])
+    })
+  })
+
+  return '正在離開並刪除 session…'
 }
 
 export const register: Register = on => {

@@ -53,6 +53,6 @@ irm https://raw.githubusercontent.com/ayii0111/exit-clean-win/main/uninstall.ps1
 ## 與 macOS 版的差異
 
 - 刪除流程由 `hooks\delete-and-exit.ps1` 處理：沿著父程序找到 `claude.exe`（npm 安裝則是執行 claude 的 `node.exe`），用 WMI 開一個不屬於 Claude Code 的背景程序，等 Claude Code 結束 0.5 秒後刪檔
-- Windows 的主控台程式沒有 SIGTERM，Claude Code 以 `taskkill /T /F` 強制結束，連同它開的 MCP server 等子程序
-- 結束 Claude Code 失敗時，會一併結束背景刪檔程序，避免之後正常離開時仍刪掉檔案
+- Windows 的主控台程式沒有 SIGTERM，所以背景程序啟動後，由 mod 執行 `/exit` 讓 Claude Code 正常結束；Claude Code 會自己關掉滑鼠追蹤等終端機模式，離開後 PowerShell 不會被灌進一串控制碼
+- `/exit` 被拒絕，或 Claude Code 15 秒內沒有結束時，才改用 `taskkill /T /F` 強制結束（連同它開的 MCP server 等子程序）；連強制結束都失敗就不刪檔，避免之後正常離開時仍刪掉檔案
 - 不能和 macOS 版同時安裝（兩者都註冊 `/exit-clean`）

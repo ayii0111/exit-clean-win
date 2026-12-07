@@ -1,14 +1,19 @@
-# Called by the mod: find the Claude Code main process, start a detached process
-# that deletes the session file once CC has exited, then end CC.
+# Called by the mod: find the Claude Code main process and start a detached process
+# that deletes the session file once CC has exited. The mod then runs /exit, so CC
+# quits normally and restores the terminal (mouse tracking, keyboard modes...);
+# a CC ended with taskkill leaves them on, and the shell fills with escape codes.
+# If CC is still running after -GraceSeconds, the detached process ends it with
+# taskkill as a fallback; if that fails too, the file is kept.
 # Arguments: <session id> <session file path>
-# On failure: exit 1, with the reason for the user on stdout.
+# On success: exit 0, stdout "cc_pid=<pid>". On failure: exit 1, the reason on stdout.
 # (ASCII-only so Windows PowerShell 5.1 reads it correctly without a BOM;
 #  the user-facing messages are passed in from the mod as UTF-8 text.)
 param(
     [Parameter(Mandatory)][string]$SessionId,
     [Parameter(Mandatory)][string]$SessionFile,
     [string]$MsgNoClaude = 'Claude Code main process not found; cancelled',
-    [string]$MsgKillFailed = 'Could not end Claude Code; cancelled'
+    [string]$MsgKillFailed = 'Could not end Claude Code; cancelled',
+    [ValidateRange(1, 600)][int]$GraceSeconds = 15
 )
 $ErrorActionPreference = 'Stop'
 # The mod reads stdout as UTF-8; the default would be the console's ANSI code page.
@@ -48,12 +53,24 @@ New-Item -ItemType Directory -Force -Path (Split-Path -Parent $log) | Out-Null
 $exists = if (Test-Path -LiteralPath $SessionFile) { 'Y' } else { 'N' }
 Add-Content -LiteralPath $log -Encoding UTF8 -Value ("{0} mod-delete sid={1} file={2} exists={3} cc_pid={4}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $SessionId, $SessionFile, $exists, $ccPid)
 
-# The deleter: waits for CC to exit (up to 10 minutes), then deletes the file.
+# The deleter: waits for CC to exit (the mod's /exit), ends it with taskkill if it is
+# still running after the grace period, then deletes the file. If CC cannot be ended,
+# the file is kept, so a later normal exit never deletes it.
 # A new session's file may only be written as CC exits, so it is not required to exist now.
 $q = { param($s) "'" + ($s -replace "'", "''") + "'" }
 $deleter = @"
 `$cc = $ccPid; `$f = $(& $q $SessionFile); `$log = $(& $q $log)
-for (`$n = 0; `$n -lt 3000 -and (Get-Process -Id `$cc -ErrorAction SilentlyContinue); `$n++) { Start-Sleep -Milliseconds 200 }
+`$alive = { [bool](Get-Process -Id `$cc -ErrorAction SilentlyContinue) }
+for (`$n = 0; `$n -lt ($GraceSeconds * 5) -and (& `$alive); `$n++) { Start-Sleep -Milliseconds 200 }
+if (& `$alive) {
+    & taskkill.exe /PID `$cc /T /F | Out-Null
+    for (`$n = 0; `$n -lt 50 -and (& `$alive); `$n++) { Start-Sleep -Milliseconds 200 }
+    if (& `$alive) {
+        Add-Content -LiteralPath `$log -Encoding UTF8 -Value ('{0} kill-failed cc_pid={1} file kept' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), `$cc)
+        return
+    }
+    Add-Content -LiteralPath `$log -Encoding UTF8 -Value ('{0} fallback-kill cc_pid={1}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), `$cc)
+}
 Start-Sleep -Milliseconds 500
 Remove-Item -LiteralPath `$f -Force -ErrorAction SilentlyContinue
 `$gone = [int](-not (Test-Path -LiteralPath `$f))
@@ -72,10 +89,6 @@ $created = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Argumen
 }
 if ($created.ReturnValue -ne 0) { Fail $MsgKillFailed }
 
-# Windows has no SIGTERM for a console program: end CC and what it started (MCP servers etc.).
-& taskkill.exe /PID $ccPid /T /F | Out-Null
-if ($LASTEXITCODE -ne 0) {
-    # CC keeps running, so the deleter must not delete the file when CC exits later.
-    Stop-Process -Id $created.ProcessId -Force -ErrorAction SilentlyContinue
-    Fail $MsgKillFailed
-}
+# CC is not ended here: the mod runs /exit next. Tell it which process to end
+# if /exit is refused.
+Write-Output "cc_pid=$ccPid"
